@@ -2,6 +2,9 @@ import circular_buffer;
 import os;
 import std;
 
+extern fn ring_read_sample(first: const i64&, second: const i64&,
+                           third: const i64&, fourth: const i64&, index: i64) -> i64;
+
 inline fn checked_get(b: const circular_buffer::Buffer<i64>&, i: i64) -> i64 {
     let value, ok = b.get(i);
     assert(ok);
@@ -39,7 +42,8 @@ fn measure(mode: i64, capacity: i64, steps: i64) -> i64, i64 {
         for i in steps {
             var b = circular_buffer::make<i64>(capacity);
             for j in 4 { b.push_back(i + j); }
-            checksum += checked_get(b, i % 4);
+            let values, _ = b.read_spans();
+            checksum += ring_read_sample(values[0], values[1], values[2], values[3], i);
         }
         return clock_ns() - start, checksum;
     }
@@ -48,9 +52,8 @@ fn measure(mode: i64, capacity: i64, steps: i64) -> i64, i64 {
         for i in steps {
             var history = circular_buffer::make_history<i64>(capacity);
             for j in 4 { history.push_back(i + j); }
-            let value, ok = history.get(i % 4);
-            assert(ok);
-            checksum += value;
+            let values, _ = history.read_spans();
+            checksum += ring_read_sample(values[0], values[1], values[2], values[3], i);
         }
         return clock_ns() - start, checksum;
     }

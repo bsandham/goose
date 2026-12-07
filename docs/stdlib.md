@@ -723,20 +723,20 @@ The owning root itself remains local/global-only; nested owning roots are deferr
 ## circular_buffer
 
 `import circular_buffer;` provides fixed-capacity buffers with inline storage.
-Choose `History<T>` for recent events, telemetry, or rolling samples. Choose
-`Buffer<T>` for a double-ended queue or for streaming data in blocks. The
-scalar overwrite rules follow
+Use `History<T>` for recent events and rolling samples and `Buffer<T>` for
+double-ended queues and block I/O. Both constructors take a capacity that
+fits in `u32`. Scalar pushes on a full buffer follow the overwrite rules of
 [Boost.CircularBuffer](https://www.boost.org/doc/libs/latest/doc/html/circular_buffer.html).
 
 ### Rolling histories
 
 `circular_buffer::make_history<T>(capacity)` returns an empty `History<T>`.
 It reserves inline storage and initializes one slot per `push_back` until
-full. Later pushes overwrite the oldest value. `len()`, `capacity()`,
-`get(i)`, `read_spans()` and `clear()` are also available. `clear()` retains
-capacity and resets the initialized length. A zero-capacity history ignores
-pushes. Elements are fixed-size and copyable. `get` requires a default value
-for its out-of-range result.
+full. Later pushes overwrite the oldest value. A zero-capacity history ignores
+pushes. Elements are fixed-size and copyable. `len()`, `capacity()`, `get(i)`
+and `read_spans()` behave as in the table below. `get(i)` requires a default
+value for its out-of-range result. `clear()` retains capacity and resets the
+initialized length to zero.
 
 ```goose
 import circular_buffer;
@@ -754,13 +754,13 @@ fn main() {
 
 ### Double-ended and streaming queues
 
-`Buffer<T>` initializes every slot at construction so producers can write
-directly into free slots. It requires fixed-size copyable elements with a
-default value. All operations below take constant time for a given element type.
+`Buffer<T>` requires fixed-size, copyable elements with a default value.
+`make` takes time proportional to capacity because it initializes every slot.
+The remaining operations take constant time for a given element type.
 
 | Operation | Behavior |
 |---|---|
-| `circular_buffer::make<T>(capacity)` | Returns an empty `circular_buffer::Buffer<T>` with the given capacity. The capacity must fit in `u32`. |
+| `circular_buffer::make<T>(capacity)` | Returns an empty `circular_buffer::Buffer<T>` with the given capacity. |
 | `b.len()`, `b.capacity()` | Return the current element count and the fixed capacity as `i64`. |
 | `b.push_back(value)`, `b.push_front(value)` | Insert at the given end. When full, discard the element at the other end. A zero-capacity buffer ignores pushes. |
 | `b.get(i)` | Returns the element and `true`. Index zero is the front. An out-of-range index returns `default<T>(), false`. |
@@ -768,31 +768,39 @@ default value. All operations below take constant time for a given element type.
 | `b.clear()` | Empties the buffer and retains its capacity. |
 | `b.read_spans()` | Returns two read-only slices over the queued elements, in logical order. The second slice is empty when the data fits in one span. Also available on `History<T>`. |
 | `b.write_spans()` | Returns two writable slices over the free slots in enqueue order. Their total length is `b.capacity() - b.len()`. |
-| `b.commit_write(n)` | Enqueues the first `n` elements in the output from `write_spans()`. Returns `false` and leaves the queue as it was if `n` is negative or exceeds the free space. |
-| `b.discard_front(n)` | Removes the first `n` elements. Returns `false` and leaves the queue as it was if `n` is negative or exceeds the queue length. |
+| `b.commit_write(n)` | Marks the first `n` free slots as occupied and returns `true`. An invalid count leaves the queue length unchanged and returns `false`. |
+| `b.discard_front(n)` | Removes the first `n` elements and returns `true`. A negative count or a count greater than `b.len()` leaves the queue unchanged and returns `false`. |
 
-For a streaming queue, fill the writable slices in order and commit the
-number of elements the producer actually wrote. Read from the two readable
-slices in order and discard the number consumed. A full queue has empty
-writable slices, so a producer can defer work until a consumer frees space.
-The spans borrow physical slots from the buffer. Take fresh spans after any
-operation that changes the queue or history, and use the committed count to
-publish only initialized input from the producer.
+Both slices describe the layout at the time of the call. Take fresh spans
+after a change to the head or length. For a streaming write, fill a prefix of
+the two writable spans in order, then commit the number written. `commit_write`
+checks that the count is nonnegative and fits in the free space. The caller
+keeps track of which values it wrote. A full queue gives two empty writable
+spans. Read the occupied spans in order before discarding the number consumed.
 
 ```goose
 import circular_buffer;
 
 fn main() {
-    var queue = circular_buffer::make<u8>(8);
-    let first, _ = queue.write_spans();
-    first[..3].move_from("abc");
+    var queue = circular_buffer::make<u8>(5);
+    let free, _ = queue.write_spans();
+    free[..4].move_from("abcd");
+    assert(queue.commit_write(4));
+    assert(queue.discard_front(3));
+
+    let first, second = queue.write_spans();
+    first.move_from("e");
+    second[..2].move_from("fg");
     assert(queue.commit_write(3));
 
     let left, right = queue.read_spans();
-    print(left, right);
+    print(left, right);     // defg
     assert(queue.discard_front(left.len + right.len));
 }
 ```
+
+Workloads, measurements and reproduction commands are in the
+[circular-buffer benchmark report](../bench/circular_buffer.md).
 
 ## slot_pool
 

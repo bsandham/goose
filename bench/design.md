@@ -17,6 +17,9 @@ stdlib allocator against the existing `reusable` builtin with identical
 allocation policies and workloads; run it with `bench/slot_pool.py`.
 The [slice_pool comparison](slice_pool.md) covers first-fit span reuse,
 coalescing and relocation against `reusable[]`; run `bench/slice_pool.py`.
+The [circular_buffer comparison](circular_buffer.md) covers scalar operations,
+bulk I/O and sparse lifetimes against Boost and standard C++ containers. Run
+it with `bench/circular_buffer.py`.
 
 The suite tests the effects of these features:
 

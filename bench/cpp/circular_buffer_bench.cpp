@@ -14,6 +14,8 @@
 #include <vector>
 
 using Value = std::int64_t;
+extern "C" Value ring_read_sample(const Value* first, const Value* second,
+                                  const Value* third, const Value* fourth, Value index);
 
 class BoundedDeque {
     std::deque<Value> items;
@@ -29,7 +31,7 @@ public:
     Value front() const { return items.front(); }
     void pop_front() { items.pop_front(); }
     std::size_t size() const { return items.size(); }
-    Value at(std::size_t index) const { return items.at(index); }
+    const Value& at(std::size_t index) const { return items.at(index); }
     Value sum() const { return std::accumulate(items.begin(), items.end(), Value{0}); }
     Value stream_batch(const Value* source, std::size_t n) {
         auto end = items.begin() + n;
@@ -64,7 +66,7 @@ public:
         --count;
     }
     std::size_t size() const { return count; }
-    Value at(std::size_t index) const {
+    const Value& at(std::size_t index) const {
         if (index >= count) throw std::out_of_range("ring index");
         return items[slot(index)];
     }
@@ -112,20 +114,26 @@ Value elapsed_ns(Clock::time_point start) {
 }
 
 template <class Ring>
-void measure(int mode, std::size_t capacity, Value steps) {
+void measure_sparse(std::size_t capacity, Value steps) {
     Value checksum = 0;
+    auto start = Clock::now();
+    for (Value i = 0; i < steps; ++i) {
+        Ring ring(capacity);
+        for (Value j = 0; j < 4; ++j) ring.push_back(i + j);
+        checksum += ring_read_sample(&ring.at(0), &ring.at(1), &ring.at(2), &ring.at(3), i);
+    }
+    auto elapsed = elapsed_ns(start);
+    std::cout << elapsed << ' ' << checksum << '\n';
+}
+
+template <class Ring>
+void measure(int mode, std::size_t capacity, Value steps) {
     if (mode == 4 || mode == 5) {
-        auto start = Clock::now();
-        for (Value i = 0; i < steps; ++i) {
-            Ring ring(capacity);
-            for (Value j = 0; j < 4; ++j) ring.push_back(i + j);
-            checksum += ring.at(i % 4);
-        }
-        auto elapsed = elapsed_ns(start);
-        std::cout << elapsed << ' ' << checksum << '\n';
+        measure_sparse<Ring>(capacity, steps);
         return;
     }
 
+    Value checksum = 0;
     Ring ring(capacity);
     auto initial = mode == 1 || mode == 6 ? capacity / 2 : capacity;
     for (std::size_t i = 0; i < initial; ++i) ring.push_back(i);
@@ -164,7 +172,8 @@ void measure(int mode, std::size_t capacity, Value steps) {
 
 int main(int argc, const char* argv[]) {
     if (argc == 2 && std::string_view(argv[1]) == "--boost-version") {
-        std::cout << BOOST_LIB_VERSION << '\n';
+        std::cout << BOOST_VERSION / 100000 << '.' << BOOST_VERSION / 100 % 1000
+                  << '.' << BOOST_VERSION % 100 << '\n';
         return 0;
     }
     if (argc != 5) return 2;
@@ -176,5 +185,7 @@ int main(int argc, const char* argv[]) {
     if (implementation == "boost") measure<BoostRing>(mode, capacity, steps);
     else if (implementation == "deque") measure<BoundedDeque>(mode, capacity, steps);
     else if (implementation == "vector") measure<VectorRing>(mode, capacity, steps);
+    else if (implementation == "boost-space" && (mode == 4 || mode == 5))
+        measure_sparse<boost::circular_buffer_space_optimized<Value>>(capacity, steps);
     else return 2;
 }
